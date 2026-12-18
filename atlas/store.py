@@ -43,6 +43,42 @@ def query_terms(query: str) -> list[str]:
     return list(dict.fromkeys(t for t in re.findall(r"\w+", query.lower()) if t not in STOP_WORDS))[:32]
 
 
+def _load_suite(path: Path) -> list[dict]:
+    size_limit = 1024 * 1024
+    with path.open("rb") as file:
+        data = file.read(size_limit + 1)
+    if len(data) > size_limit:
+        raise ValueError("An evaluation suite must be at most 1 MiB.")
+    try:
+        cases = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(f"Invalid JSON suite in {path}: {exc}") from exc
+    if not isinstance(cases, list) or not cases:
+        raise ValueError("An evaluation suite must be a nonempty JSON array of cases.")
+
+    ids = set()
+    for index, case in enumerate(cases, start=1):
+        if not isinstance(case, dict) or set(case) != {"id", "question", "expected_sources"}:
+            raise ValueError(f"Case {index} must contain id, question and expected_sources.")
+        case_id, question, sources = case["id"], case["question"], case["expected_sources"]
+        if not isinstance(case_id, str) or not case_id.strip():
+            raise ValueError(f"Case {index} needs a nonempty string id.")
+        if case_id.strip() in ids:
+            raise ValueError(f"Duplicate case id: {case_id!r}.")
+        ids.add(case_id.strip())
+        if not isinstance(question, str) or not question.strip():
+            raise ValueError(f"Case {case_id!r} needs a nonempty question.")
+        if (
+            not isinstance(sources, list)
+            or not sources
+            or any(not isinstance(source, str) or not source.strip() for source in sources)
+        ):
+            raise ValueError(f"Case {case_id!r} needs a nonempty list of document names in expected_sources.")
+        if len({source.strip().casefold() for source in sources}) != len(sources):
+            raise ValueError(f"Case {case_id!r} repeats an expected document name.")
+    return cases
+
+
 class Store:
     def __init__(self, path: Path):
         self.path = path
@@ -256,29 +292,54 @@ class Store:
             links,
         )
 
-    def evaluate(self, k: int = 3) -> dict:
-        cases = json.loads((Path(__file__).parent / "demo/evaluation.json").read_text(encoding="utf-8"))
+    def evaluate(self, k: int = 3, *, suite_path: Path | None = None) -> dict:
+        suite = suite_path if suite_path is not None else Path(__file__).parent / "demo/evaluation.json"
+        cases = _load_suite(suite)
         results = []
         with self.connection() as db:
             db.execute("BEGIN")
             fingerprint = self._fingerprint(db)
+            if suite_path is not None:
+                document_ids = {
+                    row["title"].casefold(): row["id"]
+                    for row in db.execute(
+                        "SELECT id, title FROM documents WHERE active_version_id IS NOT NULL"
+                    )
+                }
             for case in cases:
+                expected = case["expected_sources"]
+                if suite_path is not None:
+                    expected_ids = []
+                    for name in expected:
+                        key = name.strip().casefold()
+                        if key not in document_ids:
+                            raise ValueError(
+                                f"Case {case['id']!r} references {name!r}, which is not in this workspace. "
+                                "Import it or use its document name from Atlas."
+                            )
+                        expected_ids.append(document_ids[key])
                 started = time.perf_counter()
                 hits = self._search(db, case["question"], k)
                 latency = (time.perf_counter() - started) * 1000
                 found = [hit["title"] for hit in hits]
-                expected = case["expected_sources"]
-                rank = next((i + 1 for i, title in enumerate(found) if title in expected), 0)
+                if suite_path is None:
+                    relevant_ranks = [i for i, title in enumerate(found, start=1) if title in expected]
+                else:
+                    relevant_ranks = [
+                        i for i, hit in enumerate(hits, start=1) if hit["document_id"] in expected_ids
+                    ]
                 results.append(
                     {
                         **case,
                         "found_sources": found,
-                        "recall": len(set(found) & set(expected)) / len(expected),
-                        "reciprocal_rank": 1 / rank if rank else 0,
+                        "recall": len(relevant_ranks) / len(expected),
+                        "reciprocal_rank": 1 / relevant_ranks[0] if relevant_ranks else 0,
                         "latency_ms": round(latency, 3),
                         "hits": hits,
                     }
                 )
+                if suite_path is not None:
+                    results[-1].update(expected_document_ids=expected_ids, relevant_ranks=relevant_ranks)
         return self.save_run(
             "evaluation",
             {

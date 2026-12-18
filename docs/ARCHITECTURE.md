@@ -57,9 +57,11 @@ Answers and evaluations retain a JSON payload and timestamp. Lists return the tw
 
 ## Evaluation contract
 
-The authored suite defines twelve questions and one or more expected document names per question. Each case records the expected names, returned names, Recall@k, reciprocal rank, measured retrieval time and complete passages. All queries and the corpus fingerprint share a read snapshot. The suite hash identifies the canonicalized case definitions; the completed receipt is then persisted separately.
+The demo suite defines twelve questions and one or more expected document names per question. The CLI also accepts a custom JSON suite up to 1 MiB. It resolves expected titles to active document IDs and rejects missing titles before saving the run. Resolution, retrieval and the corpus fingerprint share a read snapshot, so an import during evaluation cannot mix source versions across cases.
 
-Recall is the fraction of expected documents in the result set. Reciprocal rank is the inverse rank of the first expected document, or zero when none appears. The displayed metrics are means over the twelve cases. They assess retrieval against these labels, not answer correctness or a general domain benchmark.
+Each case records the expected names, returned names, Recall@k, reciprocal rank, measured retrieval time and complete passages. Custom suites also record the resolved document IDs and the ranks where those documents were found. The suite hash identifies the canonicalized case definitions, including question order. The completed receipt is persisted after the read transaction.
+
+Recall is the fraction of expected documents in the result set. Reciprocal rank is the inverse rank of the first expected document, or zero when none appears. The run reports the mean of each metric across its cases. These metrics assess retrieval against the supplied document labels.
 
 ## Interface boundaries
 
