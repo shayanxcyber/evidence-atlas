@@ -75,13 +75,35 @@ Save a fresh receipt directly to disk:
 uv run atlas evaluate --database .atlas/evaluation.sqlite --k 3 --output .atlas/evaluation.json
 ```
 
-The CLI seeds an empty database; an existing database is evaluated against its active documents. The built-in suite expects the included fictional document names.
+Without `--suite`, the CLI uses the built-in questions and seeds an empty database with the fictional sources.
+
+### Test retrieval on your own documents
+
+Start an empty workspace with `uv run atlas serve --database .atlas/my-docs.sqlite --no-demo`. Open Atlas and import the files you want to test. For example, import `dispatch.md` with the text `Retry delivery after 30 seconds.` and save these questions to `questions.json`:
+
+```json
+[
+  {
+    "id": "dispatch-retry",
+    "question": "When does delivery retry?",
+    "expected_sources": ["dispatch.md"]
+  }
+]
+```
+
+```sh
+uv run atlas evaluate --database .atlas/my-docs.sqlite --suite questions.json --k 3 --output .atlas/before.json
+```
+
+Use a distinct ID for each question and list the imported document names you expect it to retrieve. Atlas reports an error if any of those documents are missing. Names match without regard to case.
+
+Reimport a changed document under the same name and run the same command with `--output .atlas/after.json`. Each receipt records the suite hash, corpus fingerprint, relevant ranks, and the exact versions and passages retrieved. Compare the fingerprints to see if the corpus changed and the suite hashes to check whether you ran the same questions.
 
 ## Built across the stack
 
 **Python / FastAPI / SQLite FTS5** handle import, version retention, retrieval, evidence cards and evaluation receipts. **React / TypeScript / Vite** provide the investigation workspace. **Radix, cmdk, Motion and React Flow** support keyboard controls, source navigation and interaction; adapted component sources and fonts are credited in [THIRD-PARTY.md](THIRD-PARTY.md).
 
-Twenty-one backend tests cover storage invariants, source retention, query handling, evaluation snapshots and API behavior. Twelve interface tests cover cited-version requests, cancellation, recovery, keyboard interaction, custom selection and safe version comparison. [Verification details →](docs/VERIFICATION.md)
+Backend tests cover storage invariants, source retention, query handling, evaluation snapshots and API behavior. Twelve interface tests cover cited-version requests, cancellation, recovery, keyboard interaction, custom selection and safe version comparison. [Verification details →](docs/VERIFICATION.md)
 
 ```sh
 uv run pytest
